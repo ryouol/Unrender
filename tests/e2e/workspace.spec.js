@@ -1,6 +1,38 @@
 import { test, expect } from '@playwright/test';
 
 for (const refresh of ['account', 'list']) {
+  test(`saved example opens despite a failed ${refresh} refresh`, async ({ page, request }) => {
+    const email = `sample-${refresh}-${Date.now()}@example.test`;
+    const password = 'Disposable browser acceptance password';
+    expect((await request.post('/api/auth/register', { data: { email, password } })).status()).toBe(201);
+    await page.goto('/login');
+    await page.getByRole('textbox', { name: 'Email', exact: true }).fill(email);
+    await page.getByLabel('Password', { exact: true }).fill(password);
+    await page.getByRole('button', { name: 'Sign in', exact: true }).click();
+    await expect(page.getByRole('heading', { name: 'My charts', exact: true })).toBeVisible();
+    const writes = [];
+    page.on('request', (request) => {
+      if (request.method() === 'POST' && ['/api/uploads/demo', '/api/jobs'].includes(new URL(request.url()).pathname)) writes.push(request);
+    });
+    const route = refresh === 'account' ? '**/api/me' : '**/api/library?*';
+    await page.route(route, (request) => request.fulfill({
+      status: 503, contentType: 'application/json',
+      body: JSON.stringify({ error: { code: 'unavailable', message: 'Refresh unavailable' } }),
+    }));
+    await page.getByRole('button', { name: 'Use the saved example' }).click();
+    await expect(page.getByRole('heading', { name: 'Review data', exact: true })).toBeVisible();
+    await expect(page.getByRole('spinbutton', { name: 'Row 1 value', exact: true })).toHaveValue('9.2');
+    await expect(page.locator('#toast')).toContainText('workspace details could not refresh');
+    expect(writes.map((request) => new URL(request.url()).pathname)).toEqual(['/api/uploads/demo', '/api/jobs']);
+    const download = page.waitForEvent('download');
+    await page.getByRole('button', { name: 'Save & approve', exact: true }).click();
+    await page.getByRole('button', { name: 'Download workbook', exact: true }).click();
+    expect((await download).suggestedFilename()).toMatch(/\.xlsx$/);
+    expect(writes).toHaveLength(2);
+  });
+}
+
+for (const refresh of ['account', 'list']) {
   test(`confirmed approval enables downloads despite a failed ${refresh} refresh`, async ({ page }) => {
     await page.goto('/login');
     await page.getByRole('button', { name: 'Open reference example' }).click();

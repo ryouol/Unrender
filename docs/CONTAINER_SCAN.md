@@ -7,6 +7,32 @@ Python findings, and high/critical OS findings with available fixes fail the che
 Remaining OS findings still require release assessment; a passing check is not a
 security certification. Download the artifact from the relevant commit's CI run.
 
+## November 30 release prerequisite
+
+The fresh scan of the previous release fails on `libzstd1` for
+[CVE-2026-124851](https://security-tracker.debian.org/tracker/CVE-2026-124851).
+Crafted Zstandard input can expose internal buffer contents through decompressed
+output. Debian provides the Trixie fix in `1.5.7+dfsg-1+deb13u1`; the runtime now
+pins that exact version. The same scan lists available fixes for
+[CVE-2026-135901](https://security-tracker.debian.org/tracker/CVE-2026-135901)
+in `login.defs` and `passwd`, both now pinned to `1:4.17.4-2+deb13u1`.
+Acceptance requires all three advisory/package entries to disappear from the
+built image, a passing runtime smoke and regression suite, and the live package
+inventory to differ only in these three approved updates. The explicit runtime
+UID/GID, stripped privilege bits and live privilege boundaries must remain
+unchanged. The base image, Python packages and model/provider inputs are unchanged.
+
+New remaining entries include
+[PAM CVE-2026-137898](https://security-tracker.debian.org/tracker/CVE-2026-137898),
+whose libeconf runtime prerequisite Debian says its packages do not enable;
+[OpenSSL CVE-2026-84785](https://security-tracker.debian.org/tracker/CVE-2026-84785),
+which requires non-default incoming QUIC streams; and
+[Perl CVE-2026-40558](https://security-tracker.debian.org/tracker/CVE-2026-40558),
+which concerns Net::FTP passive data connections. The application exposes no
+QUIC or Perl FTP workflow. This is a bounded product-route assessment, not proof
+that every native path is unreachable. Keep existing scanner gates and the
+remaining findings visible in issue 26.
+
 ## November 23 release assessment
 
 The confirmed-action recovery release also pins `libc6` and `libc-bin` to

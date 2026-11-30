@@ -739,6 +739,125 @@ await check("a clean export starts one download and revokes its URL", async () =
   assert.equal(h.node("export-completion").hidden, false);
 });
 
+for (const failure of ["refreshAccount", "loadJobs", "both"]) {
+  await check(`saved example opens after ${failure} fails without repeating creation`, async () => {
+    const h = harness();
+    h.node("run-sample-button").textContent = "Use the saved example";
+    const job = makeJob("sample");
+    const requests = [];
+    const refreshes = [];
+    h.replace("api", async (path, options) => {
+      requests.push([path, options?.method || "GET"]);
+      if (path === "/api/uploads/demo") return { id: "sample-upload" };
+      return job;
+    });
+    for (const name of ["refreshAccount", "loadJobs"]) h.replace(name, async () => {
+      refreshes.push(name);
+      if (failure === name || failure === "both") throw new Error("Refresh unavailable");
+    });
+    await h.node("run-sample-button").click();
+    assert.equal(h.test.state.currentJob, job);
+    assert.equal(h.node("job-view").hidden, false);
+    assert.equal(h.node("result-form").hidden, false);
+    assert.equal(h.node("chart-title-input").value, job.result.title);
+    assert.deepEqual(requests, [["/api/uploads/demo", "POST"], ["/api/jobs", "POST"], ["/api/jobs/sample", "GET"]]);
+    assert.deepEqual(refreshes, ["refreshAccount", "loadJobs"]);
+    assert.match(h.node("toast").textContent, /example opened/i);
+    assert.match(h.node("toast").textContent, /workspace details could not refresh/);
+    assert.equal(h.node("run-sample-button").disabled, false);
+    assert.equal(h.node("run-sample-button").getAttribute("aria-busy"), null);
+    assert.equal(h.node("run-sample-button").textContent, "Use the saved example");
+  });
+}
+
+await check("saved example continues polling to review while workspace refreshes fail", async () => {
+  const h = harness();
+  const queued = makeJob("sample", "queued");
+  const finished = makeJob("sample", "review");
+  const requests = [];
+  const replies = [{ id: "upload" }, queued, queued, finished];
+  h.replace("api", async (path, options) => {
+    requests.push([path, options?.method || "GET"]);
+    return replies.shift();
+  });
+  for (const name of ["refreshAccount", "loadJobs"]) h.replace(name, async () => { throw new Error("Refresh unavailable"); });
+  await h.node("run-sample-button").click();
+  assert.equal(h.test.state.currentJob, queued);
+  assert.match(h.node("toast").textContent, /example opened/i);
+  await h.timers.get(h.test.state.pollTimer)();
+  assert.equal(h.test.state.currentJob, finished);
+  assert.equal(h.node("result-form").hidden, false);
+  assert.equal(h.node("chart-title-input").value, finished.result.title);
+  assert.equal(h.test.state.pollTimer, null);
+  assert.match(h.node("toast").textContent, /workspace details could not refresh/);
+  assert.deepEqual(requests, [["/api/uploads/demo", "POST"], ["/api/jobs", "POST"], ["/api/jobs/sample", "GET"], ["/api/jobs/sample", "GET"]]);
+});
+
+for (const phase of ["upload", "creation", "refreshAccount", "loadJobs"]) {
+  for (const boundary of ["authentication", "navigation"]) {
+    await check(`saved example ignores late ${phase} replies after ${boundary}`, async () => {
+      const h = harness();
+      const started = deferred();
+      const reply = deferred();
+      const requests = [];
+      h.replace("api", async (path) => {
+        requests.push(path);
+        if ((phase === "upload" && path === "/api/uploads/demo") || (phase === "creation" && path === "/api/jobs")) {
+          started.resolve();
+          return reply.promise;
+        }
+        return path === "/api/uploads/demo" ? { id: "upload" } : makeJob("sample");
+      });
+      if (["refreshAccount", "loadJobs"].includes(phase)) h.replace(phase, async () => {
+        started.resolve();
+        return reply.promise;
+      });
+      const pending = h.node("run-sample-button").click();
+      await reached(started);
+      await h.node("run-sample-button").click();
+      if (boundary === "authentication") h.test.resetPrivateState();
+      h.select(makeJob("new-chart"));
+      await h.editTitle("New unsaved draft");
+      h.node("run-sample-button").disabled = true;
+      h.node("run-sample-button").textContent = "New account action";
+      if (["refreshAccount", "loadJobs"].includes(phase)) reply.reject(new Error("Late refresh failure"));
+      else reply.resolve(phase === "upload" ? { id: "upload" } : makeJob("sample"));
+      await pending;
+      assert.equal(h.test.state.currentJob.id, "new-chart");
+      assert.equal(h.node("chart-title-input").value, "New unsaved draft");
+      assert.equal(h.test.state.editorDirty, true);
+      assert.equal(h.node("toast").hidden, true);
+      assert.deepEqual(requests, phase === "upload" ? ["/api/uploads/demo"] : ["/api/uploads/demo", "/api/jobs"]);
+      if (boundary === "authentication") {
+        assert.equal(h.node("run-sample-button").disabled, true);
+        assert.equal(h.node("run-sample-button").textContent, "New account action");
+      }
+    });
+  }
+}
+
+for (const path of ["/api/uploads/demo", "/api/jobs", "/api/jobs/sample"]) {
+  await check(`saved example preserves the current chart when ${path} fails`, async () => {
+    const h = harness();
+    const original = makeJob("original");
+    h.select(original);
+    const requests = [];
+    h.replace("api", async (request) => {
+      requests.push(request);
+      if (request === path) throw new Error("Sample request failed");
+      return request === "/api/uploads/demo" ? { id: "upload" } : makeJob("sample");
+    });
+    await h.node("run-sample-button").click();
+    assert.equal(h.test.state.currentJob, original);
+    assert.equal(h.node("chart-title-input").value, original.result.title);
+    assert.equal(h.node("toast").textContent, "Sample request failed");
+    assert.equal(h.node("run-sample-button").disabled, false);
+    assert.equal(h.node("run-sample-button").getAttribute("aria-busy"), null);
+    assert.deepEqual(requests, ["/api/uploads/demo", "/api/jobs", "/api/jobs/sample"].slice(0, requests.length));
+    assert.equal(requests.at(-1), path);
+  });
+}
+
 for (const [action, before, after] of [["approve", "review", "approved"], ["cancel", "running", "cancelled"], ["reprocess", "failed", "queued"]]) {
   for (const phase of ["refreshAccount", "loadJobs", "both"]) {
     await check(`confirmed ${action} survives ${phase} failure without repeating the write`, async () => {

@@ -1342,22 +1342,39 @@ async function runSample() {
   const button = byId("run-sample-button");
   if (button.disabled) return;
   const authEpoch = state.authEpoch;
+  const viewEpoch = state.viewEpoch;
+  const assertCurrent = () => {
+    if (authEpoch !== state.authEpoch || viewEpoch !== state.viewEpoch) throw staleAuthError();
+  };
   const label = button.textContent;
   button.disabled = true;
   button.textContent = "Opening saved example…";
   button.setAttribute("aria-busy", "true");
   try {
     const upload = await api("/api/uploads/demo", { method: "POST" });
+    assertCurrent();
     const job = await api("/api/jobs", {
       method: "POST",
       headers: { "Idempotency-Key": crypto.randomUUID() },
       body: { upload_id: upload.id, page_index: 0, crop: null },
     });
-    await refreshAccount();
-    await loadJobs();
-    await openJob(job.id);
+    assertCurrent();
+    let refreshFailed = false;
+    for (const refresh of [refreshAccount, loadJobs]) {
+      try {
+        await refresh();
+      } catch (error) {
+        if (isStaleRequest(error)) throw error;
+        refreshFailed = true;
+      }
+      assertCurrent();
+    }
+    const opened = await openJob(job.id);
+    if (opened && authEpoch === state.authEpoch && state.currentJob?.id === job.id && refreshFailed) {
+      showToast("Saved example opened. Some workspace details could not refresh. Reload the page to refresh them.");
+    }
   } catch (error) {
-    showToast(error);
+    if (authEpoch === state.authEpoch && viewEpoch === state.viewEpoch) showToast(error);
   } finally {
     if (authEpoch === state.authEpoch) {
       button.disabled = false;

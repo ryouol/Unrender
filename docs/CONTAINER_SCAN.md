@@ -7,6 +7,55 @@ Python findings, and high/critical OS findings with available fixes fail the che
 Remaining OS findings still require release assessment; a passing check is not a
 security certification. Download the artifact from the relevant commit's CI run.
 
+## December 7 release prerequisite
+
+A fresh scan of the November 30 release now fails on available OpenSSL fixes:
+13 advisories across each of `libssl3t64`, `openssl` and
+`openssl-provider-legacy` (39 advisory/package entries, including six high).
+The runtime pins all three to Debian Trixie security `3.5.10-1~deb13u1`.
+See the [Debian OpenSSL tracker](https://security-tracker.debian.org/tracker/source-package/openssl)
+and [December 1 upstream advisory](https://openssl-library.org/news/secadv/20261201.txt).
+The latter includes the AES-SIV late-AAD fix for 3.5; its ECH and oversized-DER
+issues affect other OpenSSL branches and are not claimed as fixes for this image.
+
+Fresh development and training dependency audits also fail on 30 advisories in
+filelock 4.2.1. The development, training and CPU-test locks pin filelock 4.3.0
+with the published wheel and source hashes. All other Python pins are unchanged;
+filelock is absent from the production application lock. The
+[filelock release](https://github.com/tox-dev/filelock/releases/tag/4.3.0)
+changes lock cleanup and fallback behavior, so the CPU processor and checkpoint
+resume checks must pass on the updated lock. These are test/dependency changes,
+not training, model or provider releases.
+
+Acceptance requires all 39 targeted image findings to disappear, clean Python
+audits, unchanged application SBOM, and all existing product/browser/CPU/build
+and image checks. The new image smoke uses Python's SSL binding and the installed
+OpenSSL command to generate a temporary localhost certificate, exchange encrypted
+data, and reject both an untrusted certificate and a wrong hostname. It runs as
+the image user, entirely in memory after certificate creation, without a network
+listener, external request or inference. This checks ordinary TLS compatibility;
+it is not an exploit regression for every OpenSSL advisory.
+
+The scan also adds unfixed SQLite zipfile-extension and authorizer findings
+([CVE-2026-145576](https://security-tracker.debian.org/tracker/CVE-2026-145576),
+[CVE-2026-145577](https://security-tracker.debian.org/tracker/CVE-2026-145577)).
+The product exposes neither SQL submission nor those extension/authorizer APIs;
+production has no virtual tables. New liblzma findings concern
+[threaded encoder reinitialization](https://github.com/tukaani-project/xz/security/advisories/GHSA-jvh7-x64f-69mg),
+[x86 filters with buffers over 4 GiB](https://github.com/tukaani-project/xz/security/advisories/GHSA-6237-3fq8-r2hg),
+and [LZMA2 encoding](https://github.com/tukaani-project/xz/security/advisories/GHSA-vhhh-g38j-pr8q).
+There are no direct liblzma encoder/filter calls in the product; scheduled
+recovery archives use uncompressed tar. This is a bounded product-surface review,
+not proof about every native dependency. Retain these findings until vendor fixes
+are available in Trixie; do not treat a successful round trip as an exploit test.
+
+Before reopening production, require an independently verified recovery archive,
+matching persistent records/source hashes, unchanged application/Python inventory,
+schema and privileges, and exactly the three expected Debian package changes.
+Recheck health endpoints, scheduled monitoring and non-spending provider resolution.
+Remaining unfixed advisories and the separate provider remediation stay in
+[issue 26](https://github.com/ryouol/Unrender/issues/26); no findings are suppressed.
+
 ## November 30 release prerequisite
 
 The fresh scan of the previous release fails on `libzstd1` for

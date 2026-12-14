@@ -7,6 +7,63 @@ Python findings, and high/critical OS findings with available fixes fail the che
 Remaining OS findings still require release assessment; a passing check is not a
 security certification. Download the artifact from the relevant commit's CI run.
 
+## December 14 release prerequisite
+
+The fresh scan of the December 7 release fails on
+[CVE-2026-136270](https://security-tracker.debian.org/tracker/CVE-2026-136270)
+in both `libc6` and `libc-bin`. Debian's
+[DSA-6693-1](https://security-tracker.debian.org/tracker/DSA-6693-1) fixes eight
+advisories in `2.41-12+deb13u6`; the runtime now pins both packages to that exact
+version. The baseline lists 16 fixed advisory/package entries: two high, ten
+medium and four low. The high finding requires attacker control of the
+OUTPUT_CHARSET environment variable and execution of setuid programs. The
+application exposes neither capability, and its image strips privilege bits.
+This preventive update does not establish that the application was exploited.
+
+Acceptance requires all 16 targeted entries to disappear from the final image,
+with existing scan gates unchanged; passing product/browser/CPU, dependency,
+package-build and image checks; and exactly these two Debian package changes in
+production. Application files, Python packages, base image, schema, privileges
+and provider/model inputs must remain unchanged. Verify a coordinated recovery
+copy and matching persistent records/source hashes with ingress closed, then
+check live TLS, health, non-spending provider resolution and scheduled monitoring.
+
+New unfixed entries remain in the report and need these bounded assessments:
+
+- [CVE-2026-148716](https://security-tracker.debian.org/tracker/CVE-2026-148716)
+  needs a crafted DNS response and RES_NOAAAA. The product has no customer DNS
+  configuration interface. Inspect the hosted process's RES_OPTIONS and resolver
+  options; absence of no-aaaa there does not prove an indirect native call cannot
+  set the flag. Retain that uncertainty until a vendor fix is available.
+- [CVE-2026-146837](https://security-tracker.debian.org/tracker/CVE-2026-146837)
+  needs a controlled LANG value and message catalog through catopen;
+  [CVE-2026-146838](https://security-tracker.debian.org/tracker/CVE-2026-146838)
+  concerns CP1255/CP1258 wide-character conversion. The product exposes no locale
+  configuration or catalog-upload workflow. Check the live process locale and
+  installed locales without changing them; operator-controlled environments and
+  indirect native use are outside this product-route observation.
+- [CVE-2026-145112](https://security-tracker.debian.org/tracker/CVE-2026-145112)
+  concerns allocation failure in native POSIX regular expressions. No direct
+  regcomp/regexec call exists in product source; this does not exclude native
+  dependencies. A passing app test suite is not an exploit regression.
+- [CVE-2026-148636](https://security-tracker.debian.org/tracker/CVE-2026-148636)
+  concerns Perl CPAN::Meta::YAML parsing. The product does not run that parser or
+  accept CPAN metadata. Check the module's presence in the live minimal image;
+  keep the package-level scanner finding visible regardless.
+
+The December 14 read-only check found PID 1 using `LANG=C.UTF-8`, with no
+LC_ALL, LC_CTYPE, LANGUAGE, NLSPATH, OUTPUT_CHARSET or RES_OPTIONS overrides.
+Resolver options contain only `ndots:5`; installed locales are C, C.utf8 and
+POSIX. CPAN::Meta::YAML is absent, and no files under `/usr` retain setuid/setgid
+bits. Recheck these observations after deployment; they do not remove the
+indirect-call uncertainties above or attest the hosting platform's boundaries.
+
+Existing liblzma, SQLite and other unfixed findings remain subject to the dated
+assessments below. Keep [issue 26](https://github.com/ryouol/Unrender/issues/26)
+open for vendor fixes, native-library evidence and separately authorized provider
+remediation. This application-only maintenance does not deploy a model/provider,
+migrate customer data, run billable inference or clear public-launch legal review.
+
 ## December 7 release prerequisite
 
 A fresh scan of the November 30 release now fails on available OpenSSL fixes:

@@ -1,5 +1,47 @@
 import { test, expect } from '@playwright/test';
 
+test('a saved example started during login survives a delayed initial refresh', async ({ page, request }) => {
+  const email = `early-sample-${Date.now()}@example.test`;
+  const password = 'Disposable browser acceptance password';
+  expect((await request.post('/api/auth/register', { data: { email, password } })).status()).toBe(201);
+  await page.goto('/login');
+  let releaseProjects;
+  const projectsGate = new Promise((resolve) => { releaseProjects = resolve; });
+  await page.route('**/api/projects', async (route) => {
+    await projectsGate;
+    await route.continue();
+  });
+  let releaseUpload;
+  const uploadGate = new Promise((resolve) => { releaseUpload = resolve; });
+  await page.route('**/api/uploads/demo', async (route) => {
+    await uploadGate;
+    await route.continue();
+  });
+  const writes = [];
+  page.on('request', (request) => {
+    if (request.method() === 'POST' && ['/api/uploads/demo', '/api/jobs'].includes(new URL(request.url()).pathname)) writes.push(request);
+  });
+  await page.getByRole('textbox', { name: 'Email', exact: true }).fill(email);
+  await page.getByLabel('Password', { exact: true }).fill(password);
+  await page.getByRole('button', { name: 'Sign in', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'My charts', exact: true })).toBeVisible();
+  await expect(page.locator('#login-form')).toHaveAttribute('aria-busy', 'true');
+  const uploadStarted = page.waitForRequest('**/api/uploads/demo');
+  await page.getByRole('button', { name: 'Use the saved example' }).click();
+  await uploadStarted;
+  releaseProjects();
+  await expect(page.locator('#login-form')).not.toHaveAttribute('aria-busy', 'true');
+  releaseUpload();
+  await expect(page.getByRole('heading', { name: 'Review data', exact: true })).toBeVisible();
+  await expect(page.getByRole('spinbutton', { name: 'Row 1 value', exact: true })).toHaveValue('9.2');
+  expect(writes.map((request) => new URL(request.url()).pathname)).toEqual(['/api/uploads/demo', '/api/jobs']);
+  await page.getByRole('button', { name: 'Save & approve', exact: true }).click();
+  const download = page.waitForEvent('download');
+  await page.getByRole('button', { name: 'Download workbook', exact: true }).click();
+  expect((await download).suggestedFilename()).toMatch(/\.xlsx$/);
+  expect(writes).toHaveLength(2);
+});
+
 for (const refresh of ['account', 'list']) {
   test(`saved example opens despite a failed ${refresh} refresh`, async ({ page, request }) => {
     const email = `sample-${refresh}-${Date.now()}@example.test`;
@@ -10,6 +52,7 @@ for (const refresh of ['account', 'list']) {
     await page.getByLabel('Password', { exact: true }).fill(password);
     await page.getByRole('button', { name: 'Sign in', exact: true }).click();
     await expect(page.getByRole('heading', { name: 'My charts', exact: true })).toBeVisible();
+    await expect(page.locator('#login-form')).not.toHaveAttribute('aria-busy', 'true');
     const writes = [];
     page.on('request', (request) => {
       if (request.method() === 'POST' && ['/api/uploads/demo', '/api/jobs'].includes(new URL(request.url()).pathname)) writes.push(request);

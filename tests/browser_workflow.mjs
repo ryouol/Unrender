@@ -258,6 +258,8 @@ for (const startup of ["login", "register", "restore", "demo"]) {
     await check(`late ${startup} refresh preserves a newer ${action}`, async () => {
       const h = harness({ authenticated: startup === "restore" });
       h.node("upload-view").hidden = true;
+      let discardPrompts = 0;
+      h.window.confirm = () => { discardPrompts += 1; return true; };
       const account = { id: "account-a", principal_marker: "principal-a", email: "a@example.com", credits: 3 };
       const initialRead = deferred();
       const initialStarted = deferred();
@@ -296,12 +298,12 @@ for (const startup of ["login", "register", "restore", "demo"]) {
       } else if (action === "draft") {
         h.select(makeJob("newer"));
         await h.editTitle("Keep this correction");
-        h.window.confirm = () => assert.fail("Late startup must not ask to discard a newer draft");
       } else {
         h.test.showPublic();
       }
       initialRead.resolve();
       await pending;
+      assert.equal(discardPrompts, 0, "Late startup must not ask to discard a newer draft");
       if (action === "sample") {
         upload.resolve();
         await sample;
@@ -386,6 +388,8 @@ for (const boundary of ["draft", "sign out"]) {
   await check(`a failed recovery read cannot replace a ${boundary} selected while it was pending`, async () => {
     const h = harness();
     h.node("upload-view").hidden = true;
+    let discardPrompts = 0;
+    h.window.confirm = () => { discardPrompts += 1; return true; };
     h.context.localStorage.setItem("unrender.job-submission.v1", JSON.stringify({
       version: 1, principalMarker: "principal-a", fingerprint: "old-fingerprint", key: "old-key",
       body: { upload_id: "old-upload", page_index: 0, crop: null }, phase: "accepted", jobId: "old-job", createdAt: Date.now(),
@@ -403,10 +407,10 @@ for (const boundary of ["draft", "sign out"]) {
     if (boundary === "draft") {
       h.select(makeJob("newer"));
       await h.editTitle("Keep this correction");
-      h.window.confirm = () => assert.fail("Failed recovery must not ask to discard newer work");
     } else h.test.showPublic();
     reply.reject(new Error("Read unavailable"));
     await pending;
+    assert.equal(discardPrompts, 0, "Failed recovery must not ask to discard newer work");
     if (boundary === "draft") {
       assert.equal(h.test.state.currentJob.id, "newer");
       assert.equal(h.node("chart-title-input").value, "Keep this correction");
@@ -423,6 +427,8 @@ for (const selection of ["existing draft", "pending chart"]) {
   await check(`background recovery preserves an ${selection} that predates reconciliation`, async () => {
     const h = harness();
     h.node("upload-view").hidden = true;
+    let discardPrompts = 0;
+    h.window.confirm = () => { discardPrompts += 1; return true; };
     h.test.state.jobsInitialized = true;
     const key = "unrender.job-submission.v1";
     h.context.localStorage.setItem(key, JSON.stringify({
@@ -445,12 +451,12 @@ for (const selection of ["existing draft", "pending chart"]) {
     if (selection === "existing draft") {
       h.select(makeJob("newer"));
       await h.editTitle("Keep this correction");
-      h.window.confirm = () => assert.fail("Background retry must not ask to discard an existing draft");
     } else {
       opening = h.test.openJob("newer");
       await reached(newerStarted);
     }
     await h.test.reconcilePrincipal();
+    assert.equal(discardPrompts, 0, "Background retry must not ask to discard an existing draft");
     if (opening) {
       newerRead.resolve(makeJob("newer"));
       await opening;

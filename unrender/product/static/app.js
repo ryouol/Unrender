@@ -544,7 +544,7 @@ async function sha256Hex(value) {
   return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("");
 }
 
-async function recoverDurableJobSubmission({ viewEpoch = state.viewEpoch } = {}) {
+async function recoverDurableJobSubmission({ viewEpoch = state.viewEpoch, showResult = true } = {}) {
   if (state.jobSubmissionPending || !state.principalMarker) return false;
   let submission = readDurableJobSubmission();
   if (!submission) return false;
@@ -575,7 +575,7 @@ async function recoverDurableJobSubmission({ viewEpoch = state.viewEpoch } = {})
     if (epoch !== state.authEpoch || state.principalMarker !== submission.principalMarker) {
       throw staleAuthError();
     }
-    if (viewEpoch === state.viewEpoch && !state.upload && !state.currentJob && byId("upload-view").hidden) {
+    if (showResult && viewEpoch === state.viewEpoch && !state.upload && !state.currentJob && byId("upload-view").hidden) {
       await openJob(jobId, { throwOnError: true });
       if (state.currentJob?.id !== jobId) throw staleAuthError();
     } else {
@@ -797,12 +797,13 @@ async function reconcilePrincipal() {
       throw staleAuthError("The authenticated principal did not match the durable browser state");
     }
     applyAccount(account);
-    if (previous !== account.principal_marker || !state.jobsInitialized || readDurableJobSubmission()) {
+    const initializing = previous !== account.principal_marker || !state.jobsInitialized;
+    if (initializing || readDurableJobSubmission()) {
       const viewEpoch = state.viewEpoch;
       await Promise.all([loadJobs(), loadProjects()]);
       if (authEpoch !== state.authEpoch) return;
-      if (await recoverDurableJobSubmission({ viewEpoch })) return;
-      if (authEpoch !== state.authEpoch || viewEpoch !== state.viewEpoch) return;
+      if (await recoverDurableJobSubmission({ viewEpoch, showResult: initializing })) return;
+      if (!initializing || authEpoch !== state.authEpoch || viewEpoch !== state.viewEpoch) return;
       if (state.upload || !byId("upload-view").hidden) return;
       showLibrary();
     }

@@ -419,6 +419,51 @@ for (const boundary of ["draft", "sign out"]) {
   });
 }
 
+for (const selection of ["existing draft", "pending chart"]) {
+  await check(`background recovery preserves an ${selection} that predates reconciliation`, async () => {
+    const h = harness();
+    h.node("upload-view").hidden = true;
+    h.test.state.jobsInitialized = true;
+    const key = "unrender.job-submission.v1";
+    h.context.localStorage.setItem(key, JSON.stringify({
+      version: 1, principalMarker: "principal-a", fingerprint: "old-fingerprint", key: "old-key",
+      body: { upload_id: "old-upload", page_index: 0, crop: null }, phase: "accepted", jobId: "old-job", createdAt: Date.now(),
+    }));
+    h.replace("fetchAccount", async () => ({ id: "account-a", principal_marker: "principal-a", credits: 3 }));
+    const newerRead = deferred();
+    const newerStarted = deferred();
+    h.replace("api", async (path) => {
+      if (path === "/api/jobs/newer") {
+        newerStarted.resolve();
+        return newerRead.promise;
+      }
+      assert.equal(path, "/api/jobs/old-job");
+      if (selection === "existing draft") throw new Error("Read unavailable");
+      return makeJob("old-job");
+    });
+    let opening;
+    if (selection === "existing draft") {
+      h.select(makeJob("newer"));
+      await h.editTitle("Keep this correction");
+      h.window.confirm = () => assert.fail("Background retry must not ask to discard an existing draft");
+    } else {
+      opening = h.test.openJob("newer");
+      await reached(newerStarted);
+    }
+    await h.test.reconcilePrincipal();
+    if (opening) {
+      newerRead.resolve(makeJob("newer"));
+      await opening;
+      assert.equal(h.context.localStorage.getItem(key), null);
+    } else {
+      assert.notEqual(h.context.localStorage.getItem(key), null);
+      assert.equal(h.node("chart-title-input").value, "Keep this correction");
+      assert.equal(h.test.state.editorDirty, true);
+    }
+    assert.equal(h.test.state.currentJob.id, "newer");
+  });
+}
+
 await check("closed registration keeps signup private and existing sign-in usable", async () => {
   const h = harness({ authenticated: false });
   h.window.location.pathname = "/signup";

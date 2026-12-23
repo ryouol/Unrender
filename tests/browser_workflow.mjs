@@ -199,7 +199,7 @@ function harness({ authenticated = true } = {}) {
       loadJobs, loadProjects, refreshAccount, renderJobList, refreshLibrary,
       handleAuthLifecycleBoundary, renameChart, showProjects, deleteLibraryChart, openSettings,
       state, switchAuth, applyPublicConfig, renderJob, renderJobActions, markEditorDirty,
-      showWorkspace,
+      showWorkspace, reconcilePrincipal,
       downloadExport, jobMutation, restoreVersion, saveCorrections, reloadLatestResult, openJob, beginViewSelection,
       resetPrivateState, syncAuthRecordFromStorage, showPublic, deleteCurrentJob,
       updateUploadPreview, buildEditedResult, checkpointEditor, travelEditor, pasteEditorRows,
@@ -251,6 +251,75 @@ let passed = 0;
 async function check(name, run) {
   try { await run(); passed += 1; }
   catch (error) { error.message = `${name}: ${error.message}`; throw error; }
+}
+
+for (const startup of ["login", "register", "restore", "demo"]) {
+  for (const action of ["sample", "draft", "sign out"]) {
+    await check(`late ${startup} refresh preserves a newer ${action}`, async () => {
+      const h = harness({ authenticated: startup === "restore" });
+      const account = { id: "account-a", principal_marker: "principal-a", email: "a@example.com", credits: 3 };
+      const initialRead = deferred();
+      const initialStarted = deferred();
+      const upload = deferred();
+      const uploadStarted = deferred();
+      const writes = [];
+      let firstRead = true;
+      h.replace("loadJobs", async () => {
+        if (!firstRead) return;
+        firstRead = false;
+        initialStarted.resolve();
+        await initialRead.promise;
+      });
+      h.replace("fetchAccount", async () => account);
+      h.replace("publishAuthChange", async () => true);
+      h.replace("api", async (path, options = {}) => {
+        if (path.startsWith("/api/auth/")) return {};
+        if (options.method === "POST") writes.push(path);
+        if (path === "/api/uploads/demo") {
+          uploadStarted.resolve();
+          await upload.promise;
+          return { id: "sample-upload" };
+        }
+        if (path === "/api/jobs" || path === "/api/jobs/sample") return makeJob("sample");
+        throw new Error(`Unexpected request: ${path}`);
+      });
+      const pending = startup === "restore" ? h.test.reconcilePrincipal()
+        : startup === "demo" ? h.node("open-sample-button").click()
+          : h.node(`${startup}-form`).dispatch("submit");
+      await reached(initialStarted);
+      let sample;
+      if (action === "sample") {
+        sample = h.node("run-sample-button").click();
+        await reached(uploadStarted);
+        await h.node("run-sample-button").click();
+      } else if (action === "draft") {
+        h.select(makeJob("newer"));
+        await h.editTitle("Keep this correction");
+        h.window.confirm = () => assert.fail("Late startup must not ask to discard a newer draft");
+      } else {
+        h.test.showPublic();
+      }
+      initialRead.resolve();
+      await pending;
+      if (action === "sample") {
+        upload.resolve();
+        await sample;
+        assert.equal(h.test.state.currentJob?.id, "sample");
+        assert.equal(h.node("job-title").textContent, "Review data");
+        assert.deepEqual(writes, ["/api/uploads/demo", "/api/jobs"]);
+        assert.equal(h.node("run-sample-button").disabled, false);
+      } else if (action === "draft") {
+        assert.equal(h.test.state.currentJob.id, "newer");
+        assert.equal(h.node("chart-title-input").value, "Keep this correction");
+        assert.equal(h.test.state.editorDirty, true);
+      } else {
+        assert.equal(h.test.state.account, null);
+        assert.equal(h.node("workspace-view").hidden, true);
+        assert.equal(h.test.state.currentJob, null);
+      }
+      assert.doesNotMatch(h.node("toast").textContent, /Signed in|Workspace created/);
+    });
+  }
 }
 
 await check("closed registration keeps signup private and existing sign-in usable", async () => {

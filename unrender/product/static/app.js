@@ -790,7 +790,9 @@ async function reconcilePrincipal() {
     }
     applyAccount(account);
     if (previous !== account.principal_marker || !state.jobsInitialized) {
+      const viewEpoch = state.viewEpoch;
       await Promise.all([loadJobs(), loadProjects()]);
+      if (authEpoch !== state.authEpoch || viewEpoch !== state.viewEpoch) return;
       if (await recoverDurableJobSubmission()) return;
       if (state.upload || !byId("upload-view").hidden) return;
       showLibrary();
@@ -937,7 +939,9 @@ async function submitAuth(event, mode) {
     });
     if (!committed) throw staleAuthError("A sign-out barrier superseded this login");
     applyAccount(account);
+    const viewEpoch = state.viewEpoch;
     await Promise.all([loadJobs(), loadProjects()]);
+    if (epoch !== state.authEpoch || viewEpoch !== state.viewEpoch) return;
     if (await recoverDurableJobSubmission()) return;
     showLibrary();
     showToast(mode === "register"
@@ -970,7 +974,9 @@ async function demoLoginAndRun() {
     });
     if (!committed) throw staleAuthError("A sign-out barrier superseded this login");
     applyAccount(account);
+    const viewEpoch = state.viewEpoch;
     await loadJobs();
+    if (epoch !== state.authEpoch || viewEpoch !== state.viewEpoch) return;
     if (await recoverDurableJobSubmission()) return;
     const completed = state.jobs.find((job) =>
       job.source_name === "budget-quarter-sample.webp" && ["review", "approved"].includes(job.status)
@@ -1342,7 +1348,8 @@ async function runSample() {
   const button = byId("run-sample-button");
   if (button.disabled) return;
   const authEpoch = state.authEpoch;
-  const viewEpoch = state.viewEpoch;
+  // Opening an example is a new selection, including while login is refreshing.
+  const viewEpoch = beginViewSelection().epoch;
   const assertCurrent = () => {
     if (authEpoch !== state.authEpoch || viewEpoch !== state.viewEpoch) throw staleAuthError();
   };

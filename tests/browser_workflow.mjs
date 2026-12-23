@@ -257,6 +257,7 @@ for (const startup of ["login", "register", "restore", "demo"]) {
   for (const action of ["sample", "draft", "sign out"]) {
     await check(`late ${startup} refresh preserves a newer ${action}`, async () => {
       const h = harness({ authenticated: startup === "restore" });
+      h.node("upload-view").hidden = true;
       const account = { id: "account-a", principal_marker: "principal-a", email: "a@example.com", credits: 3 };
       const initialRead = deferred();
       const initialStarted = deferred();
@@ -320,6 +321,102 @@ for (const startup of ["login", "register", "restore", "demo"]) {
       assert.doesNotMatch(h.node("toast").textContent, /Signed in|Workspace created/);
     });
   }
+}
+
+for (const firstRecoveryFails of [false, true]) {
+  await check(`durable recovery preserves a newer upload and releases admission${firstRecoveryFails ? " after a retry" : ""}`, async () => {
+    const h = harness();
+    const key = "unrender.job-submission.v1";
+    h.node("upload-view").hidden = true;
+    h.context.localStorage.setItem(key, JSON.stringify({
+      version: 1, principalMarker: "principal-a", fingerprint: "old-fingerprint", key: "old-key",
+      body: { upload_id: "old-upload", page_index: 0, crop: null }, phase: "prepared", createdAt: Date.now(),
+    }));
+    h.replace("fetchAccount", async () => ({ id: "account-a", principal_marker: "principal-a", credits: 3 }));
+    const initialRead = deferred();
+    const initialStarted = deferred();
+    let firstRead = true;
+    h.replace("loadJobs", async () => {
+      h.test.state.jobsInitialized = true;
+      if (firstRead) {
+        firstRead = false;
+        initialStarted.resolve();
+        await initialRead.promise;
+      }
+    });
+    const writes = [];
+    let reads = 0;
+    h.replace("api", async (path, options = {}) => {
+      if (path === "/api/jobs") {
+        writes.push(options);
+        return makeJob(options.body.upload_id === "old-upload" ? "recovered" : "new-upload-job");
+      }
+      if (path === "/api/jobs/recovered") {
+        if (++reads === 1 && firstRecoveryFails) throw new Error("Read unavailable");
+        return makeJob("recovered");
+      }
+      if (path === "/api/jobs/new-upload-job") return makeJob("new-upload-job");
+      throw new Error(`Unexpected request: ${path}`);
+    });
+    const pending = h.test.reconcilePrincipal();
+    await reached(initialStarted);
+    await h.node("new-upload-button").click();
+    h.test.state.upload = { id: "new-upload" };
+    initialRead.resolve();
+    await pending;
+    if (firstRecoveryFails) {
+      assert.notEqual(h.context.localStorage.getItem(key), null);
+      // Retry from a later lifecycle boundary without navigating away from the upload.
+      await h.test.reconcilePrincipal();
+    }
+    assert.equal(h.context.localStorage.getItem(key), null);
+    assert.equal(h.test.state.upload.id, "new-upload");
+    assert.equal(h.node("upload-view").hidden, false);
+    assert.equal(h.test.state.currentJob, null);
+    assert.equal(writes.length, 1);
+    assert.equal(writes[0].headers["Idempotency-Key"], "old-key");
+    await h.node("queue-job-button").click();
+    assert.equal(writes.length, 2);
+    assert.equal(writes[1].body.upload_id, "new-upload");
+    assert.equal(h.test.state.currentJob.id, "new-upload-job");
+  });
+}
+
+for (const boundary of ["draft", "sign out"]) {
+  await check(`a failed recovery read cannot replace a ${boundary} selected while it was pending`, async () => {
+    const h = harness();
+    h.node("upload-view").hidden = true;
+    h.context.localStorage.setItem("unrender.job-submission.v1", JSON.stringify({
+      version: 1, principalMarker: "principal-a", fingerprint: "old-fingerprint", key: "old-key",
+      body: { upload_id: "old-upload", page_index: 0, crop: null }, phase: "accepted", jobId: "old-job", createdAt: Date.now(),
+    }));
+    h.replace("fetchAccount", async () => ({ id: "account-a", principal_marker: "principal-a", credits: 3 }));
+    const reply = deferred();
+    const started = deferred();
+    h.replace("api", async (path) => {
+      assert.equal(path, "/api/jobs/old-job");
+      started.resolve();
+      return reply.promise;
+    });
+    const pending = h.test.reconcilePrincipal();
+    await reached(started);
+    if (boundary === "draft") {
+      h.select(makeJob("newer"));
+      await h.editTitle("Keep this correction");
+      h.window.confirm = () => assert.fail("Failed recovery must not ask to discard newer work");
+    } else h.test.showPublic();
+    reply.reject(new Error("Read unavailable"));
+    await pending;
+    if (boundary === "draft") {
+      assert.equal(h.test.state.currentJob.id, "newer");
+      assert.equal(h.node("chart-title-input").value, "Keep this correction");
+      assert.equal(h.test.state.editorDirty, true);
+    } else {
+      assert.equal(h.test.state.account, null);
+      assert.equal(h.node("workspace-view").hidden, true);
+      assert.equal(h.test.state.currentJob, null);
+    }
+  });
 }
 
 await check("closed registration keeps signup private and existing sign-in usable", async () => {

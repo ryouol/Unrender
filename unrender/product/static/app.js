@@ -544,7 +544,7 @@ async function sha256Hex(value) {
   return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("");
 }
 
-async function recoverDurableJobSubmission() {
+async function recoverDurableJobSubmission({ viewEpoch = state.viewEpoch } = {}) {
   if (state.jobSubmissionPending || !state.principalMarker) return false;
   let submission = readDurableJobSubmission();
   if (!submission) return false;
@@ -575,8 +575,16 @@ async function recoverDurableJobSubmission() {
     if (epoch !== state.authEpoch || state.principalMarker !== submission.principalMarker) {
       throw staleAuthError();
     }
-    await openJob(jobId, { throwOnError: true });
-    if (state.currentJob?.id !== jobId) throw staleAuthError();
+    if (viewEpoch === state.viewEpoch && !state.upload && !state.currentJob && byId("upload-view").hidden) {
+      await openJob(jobId, { throwOnError: true });
+      if (state.currentJob?.id !== jobId) throw staleAuthError();
+    } else {
+      // Complete the saved request without replacing a newer chart or upload.
+      await api(`/api/jobs/${encodeURIComponent(jobId)}`);
+    }
+    if (epoch !== state.authEpoch || state.principalMarker !== submission.principalMarker) {
+      throw staleAuthError();
+    }
     clearDurableJobSubmission(submission);
     return true;
   } catch (error) {
@@ -789,11 +797,12 @@ async function reconcilePrincipal() {
       throw staleAuthError("The authenticated principal did not match the durable browser state");
     }
     applyAccount(account);
-    if (previous !== account.principal_marker || !state.jobsInitialized) {
+    if (previous !== account.principal_marker || !state.jobsInitialized || readDurableJobSubmission()) {
       const viewEpoch = state.viewEpoch;
       await Promise.all([loadJobs(), loadProjects()]);
+      if (authEpoch !== state.authEpoch) return;
+      if (await recoverDurableJobSubmission({ viewEpoch })) return;
       if (authEpoch !== state.authEpoch || viewEpoch !== state.viewEpoch) return;
-      if (await recoverDurableJobSubmission()) return;
       if (state.upload || !byId("upload-view").hidden) return;
       showLibrary();
     }
@@ -941,8 +950,9 @@ async function submitAuth(event, mode) {
     applyAccount(account);
     const viewEpoch = state.viewEpoch;
     await Promise.all([loadJobs(), loadProjects()]);
+    if (epoch !== state.authEpoch) return;
+    if (await recoverDurableJobSubmission({ viewEpoch })) return;
     if (epoch !== state.authEpoch || viewEpoch !== state.viewEpoch) return;
-    if (await recoverDurableJobSubmission()) return;
     showLibrary();
     showToast(mode === "register"
       ? (account.credits > 0 ? "Workspace created. Upload a chart to begin." : "Account created. Request extraction access to upload your first chart.")
@@ -976,8 +986,9 @@ async function demoLoginAndRun() {
     applyAccount(account);
     const viewEpoch = state.viewEpoch;
     await loadJobs();
+    if (epoch !== state.authEpoch) return;
+    if (await recoverDurableJobSubmission({ viewEpoch })) return;
     if (epoch !== state.authEpoch || viewEpoch !== state.viewEpoch) return;
-    if (await recoverDurableJobSubmission()) return;
     const completed = state.jobs.find((job) =>
       job.source_name === "budget-quarter-sample.webp" && ["review", "approved"].includes(job.status)
     );
